@@ -1,13 +1,16 @@
 import type { WrappedReportMetadata } from "@/types";
 
-/**
- * Database persistence module boundary.
- *
- * Scope for Chunk 1: repository contracts only.
- * Database driver, schema migrations, and query implementations belong to a
- * dedicated later chunk.
- */
+export {
+  checkDatabaseHealth,
+  disconnectDatabase,
+  getPrismaClient,
+  prisma,
+} from "./prisma";
+export type { DatabaseHealthStatus } from "./prisma";
 
+/**
+ * Database repository boundary contracts for upcoming Wrapped report features.
+ */
 export interface DatabaseClientPort {
   isConfigured(): boolean;
 }

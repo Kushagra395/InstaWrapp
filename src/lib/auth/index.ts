@@ -1,10 +1,36 @@
-/**
- * Authentication and session management module boundary.
- *
- * Scope for Chunk 1: defines typed contracts only.
- * OAuth flows, session signing, and token refresh belong to later chunks.
- */
+export {
+  SESSION_COOKIE_NAME,
+  clearSessionCookie,
+  getCurrentSession,
+  requireAuthSession,
+  setSessionCookie,
+} from "./cookies";
+export {
+  ResendMagicLinkMailer,
+  createDefaultMagicLinkMailer,
+} from "./mailer";
+export type { MagicLinkMailer, SendMagicLinkParams } from "./mailer";
+export {
+  MAGIC_LINK_TTL_MINUTES,
+  SESSION_TTL_DAYS,
+  requestMagicLink,
+  revokeSessionToken,
+  validateSessionToken,
+  verifyMagicLink,
+} from "./service";
+export type {
+  AuthenticatedSession,
+  AuthenticatedUser,
+  RequestMagicLinkInput,
+  RequestMagicLinkResult,
+  VerifyMagicLinkInput,
+  VerifyMagicLinkResult,
+} from "./service";
+export { generateOpaqueToken, hashOpaqueToken } from "./tokens";
 
+/**
+ * Instagram OAuth adapter contracts remain reserved for Chunk 5/6.
+ */
 export interface AuthSession {
   readonly userId: string;
   readonly provider: "instagram";

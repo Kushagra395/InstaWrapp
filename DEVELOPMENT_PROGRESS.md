@@ -2,54 +2,51 @@
 
 ## Current Phase
 
-**Phase / Chunk 3: Backend Architecture & Database Design** — **Completed (Awaiting Review)**
+**Phase / Chunk 4: Database & Backend Foundation** — **Completed (Awaiting Review)**
 
 ---
 
 ## Completed Work
 
-### Chunk 3: Backend Architecture & Database Design
-- **Instagram Data Source Research (`DATA_SOURCE_RESEARCH.md`):** Verified Meta's current Instagram Platform APIs (including Basic Display API shutdown on Dec 4, 2024, `Instagram API with Instagram Login` vs `Facebook Login`, `instagram_business_*` scopes, `views` replacing `impressions`/`plays`, 60-day token lifecycle, rate limits, and variable Accounts Center JSON export structures).
-- **Backend & Analytics Architecture (`BACKEND_ARCHITECTURE.md`):** Designed modular backend layers (auth, OAuth, ZIP upload/extraction, JSON parsing, normalization, storage, analytics, Wrapped generation, deletion) plus deterministic calculation rules and missing-data safeguards.
-- **Database Schema (`DATABASE_SCHEMA.md`):** Designed PostgreSQL + Prisma schema covering 10 models (`User`, `ConnectedInstagramAccount`, `OAuthToken`, `DataImportSession`, `UploadedArchiveMetadata`, `NormalizedActivity`, `MediaRecord`, `MonthlyActivitySummary`, `AnalyticsResult`, `WrappedReport`) with deduplication keys, provenance, and cascading deletion.
-- **Unified Data Model (`UNIFIED_DATA_MODEL.md`):** Defined normalized activity/media contracts, SHA-256 deduplication, and metric availability/verification status envelopes (`AVAILABLE`, `PARTIALLY_AVAILABLE`, `UNAVAILABLE`, `NOT_REQUESTED`, `REQUIRES_ADDITIONAL_DATA`).
-- **Security & API Contracts (`SECURITY_DESIGN.md`, `API_CONTRACTS.md`):** Specified AES-256-GCM token encryption, ZIP bomb & path-traversal defenses, allowlisted JSON extraction, DM/PII exclusion, rate limits, data retention/deletion, and proposed internal API endpoints.
+### Chunk 4: Database & Backend Foundation
+- **Live Neon Connectivity & Connection Normalization**
+  - Verified live `SELECT 1` connectivity against Neon PostgreSQL (`little-butterfly-32868472`) before writing schema/migrations.
+  - Diagnosed and fixed `pg` timeout caused by `channel_binding=require` against Neon `-pooler` endpoints via `normalizeNeonConnectionString()` in `src/config/env.ts` (without modifying `.env.local`).
+- **Prisma 7 ORM & Initial Migration (`prisma/schema.prisma`, `prisma.config.ts`)**
+  - Implemented all 10 planned models (`User`, `ConnectedInstagramAccount`, `OAuthToken`, `DataImportSession`, `UploadedArchiveMetadata`, `NormalizedActivity`, `MediaRecord`, `MonthlyActivitySummary`, `AnalyticsResult`, `WrappedReport`) plus `AuthSession` and `MagicLinkToken` for independent email magic-link authentication.
+  - Added `emailVerifiedAt` to `User` and omitted redundant indexes already covered by `@unique`.
+  - Created and applied migration `20261213082247_init` cleanly against Neon PostgreSQL (`Database schema is up to date!`).
+  - Implemented server-only singleton Prisma client (`src/lib/db/prisma.ts`) using `@prisma/adapter-pg` and `checkDatabaseHealth()`.
+- **Independent Email Magic-Link Auth (`src/lib/auth/`)**
+  - Implemented opaque token generation & HMAC-SHA256 hashing (`tokens.ts`), atomic magic-link registration/login verification (`service.ts`), HTTP-only `SameSite=Lax` cookie helpers + `requireAuthSession()` guard (`cookies.ts`), and `ResendMagicLinkMailer` (`mailer.ts` — fails explicitly with `503 EMAIL_PROVIDER_NOT_CONFIGURED` when unconfigured rather than faking delivery).
+  - Created API routes: `POST /api/auth/magic-link/request`, `GET /api/auth/magic-link/verify`, `GET /api/auth/session`, `POST /api/auth/logout`.
+- **AES-256-GCM Token Encryption (`src/lib/crypto/token-encryption.ts`)**
+  - Implemented server-only AES-256-GCM encryption/decryption with random 96-bit IVs, GCM authentication tag verification, strict 32-byte key validation, and `keyVersion` rotation support.
+- **Atomic Data Deletion (`src/lib/privacy/deletion.ts`, `DELETE /api/privacy/data`)**
+  - Implemented `deleteImportedAndConnectedData(userId)` and `deleteUserAccountAndAllData(userId)` inside Prisma transactions, exposed via session-protected `DELETE /api/privacy/data`.
+- **Health Endpoint & Automated Tests**
+  - Updated `GET /api/health` (`src/app/api/health/route.ts`) to probe Neon PostgreSQL via `SELECT 1` without revealing secrets.
+  - Added `tests/token-encryption.test.ts` and `tests/backend-integration.test.ts` covering all 9 verification areas (`npm test`).
 
-### Chunk 1: Project Foundation & Setup
-- Initialized Next.js `16.5.1` (App Router, Turbopack, Cache Components) with TypeScript (`strict`, `noUncheckedIndexedAccess`), Tailwind CSS v4, and ESLint (`eslint-config-next`).
-- Installed core libraries: `shadcn/ui`, `lucide-react`, `gsap`, `framer-motion`, and `zod`.
-- Established modular boundaries under `src/` (`app/`, `components/`, `config/`, `hooks/`, `lib/`, `types/`) and added environment handling (`.env.example`, `.gitignore`, `src/config/env.ts`).
-- Added initial documentation (`README.md`, `PROJECT_ARCHITECTURE.md`, `DEVELOPMENT_PROGRESS.md`).
-
-### Chunk 2: Basic Frontend Foundation
-- **UI Primitives & Theme**
-  - Added `shadcn/ui` `card` and `badge` primitives (`src/components/ui/card.tsx`, `src/components/ui/badge.tsx`).
-  - Configured dark-first theme tokens in `src/app/layout.tsx` and `src/app/globals.css` with restrained purple, pink, and orange accents.
-- **Shared Layout & Components**
-  - Built `BrandLogo`, `InstagramIcon`, `FadeIn`, and `HoverCard` (lightweight `framer-motion` wrappers respecting `prefers-reduced-motion`) in `src/components/shared/`.
-  - Built responsive `Navbar` (with accessible mobile navigation drawer), `Footer` (with product and legal placeholder links), and `AppShell` in `src/components/layout/`.
-- **Landing Page (`/`)**
-  - Implemented modular landing sections in `src/components/landing/`: `HeroSection`, `DiscoverSection` (covering time spent when available, Reels & posts, likes & comments, stories & uploads, creator insights, and Instagram personality), `MethodsSection`, and `PrivacySection`.
-- **Connection & Privacy Routes**
-  - `/connect` (`src/app/connect/page.tsx`) — Selection flow for Option A (*Continue with Instagram*) and Option B (*Upload Instagram Data* with embedded ZIP selector and export guide link).
-  - `/connect/instagram` (`src/app/connect/instagram/page.tsx`) — OAuth placeholder flow (`OAuthPlaceholderCard`) explaining Meta redirect and account-type/permission dependencies without faking logins or tokens.
-  - `/connect/upload` (`src/app/connect/upload/page.tsx`) — Dedicated ZIP upload interface (`ZipUploadPanel`) with `.zip` extension validation, 500 MB UI size limit check, filename & size display, Change/Remove controls, and processing status placeholder.
-  - `/privacy` (`src/app/(marketing)/privacy/page.tsx`) — Basic privacy, data handling, and terms placeholder page.
+### Earlier Completed Chunks
+- **Chunk 1:** Project foundation, Next.js 16 + TypeScript + Tailwind v4 + `shadcn/ui`, modular folder boundaries.
+- **Chunk 2:** Dark-first responsive frontend (`/`, `/connect`, `/connect/instagram`, `/connect/upload`, `/privacy`).
+- **Chunk 3:** Instagram data source research and full backend/database/security/API architecture documentation.
 
 ---
 
 ## Pending Work (Future Chunks)
 
-- **Chunk 4 (Recommended Next):** Provision PostgreSQL + Prisma schema, implement server-side session auth, encrypted token vault utilities, and core internal API scaffolding.
-- Implement safe streaming ZIP extraction and Zod-validated JSON parsers (`src/lib/extraction/`, `src/lib/parsers/`).
-- Implement Meta / Instagram OAuth flow & Graph API adapter (`src/lib/instagram/`) and unified normalization (`src/lib/normalization/`).
-- Implement deterministic Wrapped analytics calculations (`src/lib/analytics/`).
-- Build the final Spotify Wrapped-inspired animated storytelling cards and GSAP timeline experience in `src/app/(wrapped)/` (Chunk 8).
+- **Chunk 5 (Recommended Next):** Implement safe streaming ZIP extraction (`src/lib/extraction/`) and Zod-validated JSON parsers (`src/lib/parsers/`), wired to `/api/imports/zip/*` and `ZipUploadPanel`.
+- Implement Meta / Instagram OAuth routes and Graph API adapter (`src/lib/instagram/`) using the Chunk 4 `OAuthToken` vault and AES-256-GCM encryption utilities.
+- Implement unified normalization (`src/lib/normalization/`) and deterministic Wrapped analytics calculations (`src/lib/analytics/`).
+- Build final Wrapped animated cards and GSAP storytelling timeline in `src/app/(wrapped)/` (Chunk 8).
 
 ---
 
-## Known Limitations (Chunk 2 Scope)
+## Configuration & Known Limitations (Chunk 4)
 
-- **No active backend / OAuth / extraction:** `/connect/instagram` and the ZIP processing trigger are explicit frontend placeholders; no OAuth tokens, API requests, ZIP extraction, or database writes occur.
-- **Transient client-side file selection only:** Selected `.zip` file metadata is kept strictly in React state and cleared on removal or page navigation.
-- **Interactive browser automation:** Automated Chrome DevTools browser verification could not attach during Chunk 2 verification because Chrome remote debugging (`DevToolsActivePort`) was not active in the local environment; HTTP `200` SSR responses were verified across all routes via local Node `fetch`, alongside `npm run check` and `npm run build`.
+- **Pending Secrets in `.env.local`:** `AUTH_SECRET`, `TOKEN_ENCRYPTION_KEY`, `RESEND_API_KEY`, and `EMAIL_FROM` are documented in `.env.example` and must be configured in `.env.local` before sending live magic-link emails or encrypting live OAuth tokens in runtime routes.
+- **Email Delivery:** Magic-link delivery uses Resend (`RESEND_API_KEY` + `EMAIL_FROM`). Until configured, `POST /api/auth/magic-link/request` returns HTTP `503 EMAIL_PROVIDER_NOT_CONFIGURED` instead of faking delivery.
+- **Rate Limiting:** Inbound endpoint rate limiting (documented in `SECURITY_DESIGN.md`) is not yet enforced at middleware/route level and should be added before public exposure.
+- **Out-of-Scope Placeholders:** Instagram OAuth, Meta API calls, ZIP extraction, JSON parsing, normalization, and Wrapped analytics remain unimplemented by design for Chunk 4.

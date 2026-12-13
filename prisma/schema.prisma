@@ -1,0 +1,333 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum AccountType {
+  PERSONAL
+  CREATOR
+  BUSINESS
+  UNKNOWN
+}
+
+enum IngestionSource {
+  OAUTH_INSTAGRAM
+  OAUTH_FACEBOOK
+  ZIP_ARCHIVE
+}
+
+enum ImportStatus {
+  PENDING
+  UPLOADING
+  VALIDATING
+  EXTRACTING
+  PARSING
+  NORMALIZING
+  COMPLETED
+  PARTIAL_SUCCESS
+  FAILED
+  DELETED
+}
+
+enum ActivityType {
+  POST_PUBLISHED
+  REEL_PUBLISHED
+  STORY_PUBLISHED
+  LIKE_GIVEN
+  COMMENT_LIKED
+  COMMENT_MADE
+  VIDEO_WATCHED
+  FOLLOW_CREATED
+}
+
+enum MediaType {
+  IMAGE
+  VIDEO
+  CAROUSEL_ALBUM
+  REEL
+  STORY
+}
+
+enum MetricAvailability {
+  AVAILABLE
+  PARTIALLY_AVAILABLE
+  UNAVAILABLE
+  NOT_REQUESTED
+  REQUIRES_ADDITIONAL_DATA
+}
+
+enum MetricVerification {
+  OFFICIAL_API
+  OFFICIAL_USER_EXPORT
+  DERIVED_COMPUTED
+  EXPERIMENTAL_UNVERIFIED
+}
+
+enum WrappedReportStatus {
+  GENERATING
+  READY
+  FAILED
+  ARCHIVED
+}
+
+// 1. Users (Independent of Instagram OAuth)
+model User {
+  id               String                      @id @default(cuid())
+  email            String?                     @unique
+  emailVerifiedAt  DateTime?
+  displayName      String?
+  timezone         String                      @default("UTC")
+  createdAt        DateTime                    @default(now())
+  updatedAt        DateTime                    @updatedAt
+
+  authSessions     AuthSession[]
+  magicLinkTokens  MagicLinkToken[]
+  accounts         ConnectedInstagramAccount[]
+  importSessions   DataImportSession[]
+  activities       NormalizedActivity[]
+  mediaRecords     MediaRecord[]
+  monthlySummaries MonthlyActivitySummary[]
+  analyticsResults AnalyticsResult[]
+  wrappedReports   WrappedReport[]
+}
+
+// Independent User Sessions (Server-side opaque session token hashes)
+model AuthSession {
+  id           String    @id @default(cuid())
+  userId       String
+  tokenHash    String    @unique
+  expiresAt    DateTime
+  revokedAt    DateTime?
+  lastActiveAt DateTime  @default(now())
+  userAgent    String?
+  createdAt    DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, expiresAt])
+  @@index([expiresAt])
+}
+
+// Single-use Email Magic-Link Verification Tokens
+model MagicLinkToken {
+  id         String    @id @default(cuid())
+  email      String
+  userId     String?
+  tokenHash  String    @unique
+  expiresAt  DateTime
+  consumedAt DateTime?
+  createdAt  DateTime  @default(now())
+
+  user User? @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([email, expiresAt])
+  @@index([expiresAt])
+}
+
+// 2. Connected Instagram Accounts
+model ConnectedInstagramAccount {
+  id             String          @id @default(cuid())
+  userId         String
+  igUserId       String
+  username       String
+  accountType    AccountType     @default(UNKNOWN)
+  loginMethod    IngestionSource
+  isActive       Boolean         @default(true)
+  disconnectedAt DateTime?
+  lastSyncedAt   DateTime?
+  createdAt      DateTime        @default(now())
+  updatedAt      DateTime        @updatedAt
+
+  user           User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+  oauthToken     OAuthToken?
+  importSessions DataImportSession[]
+
+  @@unique([userId, igUserId])
+  @@index([userId, isActive])
+}
+
+// 3. OAuth Tokens & Permissions (Strictly Server-Only; Encrypted AES-256-GCM)
+model OAuthToken {
+  id                   String    @id @default(cuid())
+  accountId            String    @unique
+  encryptedAccessToken String
+  encryptionIv         String
+  encryptionAuthTag    String
+  keyVersion           Int       @default(1)
+  tokenType            String    @default("long_lived")
+  grantedScopes        String[]
+  expiresAt            DateTime
+  lastRefreshedAt      DateTime?
+  revokedAt            DateTime?
+  createdAt            DateTime  @default(now())
+  updatedAt            DateTime  @updatedAt
+
+  account ConnectedInstagramAccount @relation(fields: [accountId], references: [id], onDelete: Cascade)
+
+  @@index([expiresAt])
+}
+
+// 4. Data Import Sessions
+model DataImportSession {
+  id              String          @id @default(cuid())
+  userId          String
+  accountId       String?
+  source          IngestionSource
+  reportingYear   Int?
+  status          ImportStatus    @default(PENDING)
+  progressPercent Int             @default(0)
+  detectedFiles   String[]        @default([])
+  warnings        Json?
+  errorCode       String?
+  errorMessage    String?
+  startedAt       DateTime        @default(now())
+  completedAt     DateTime?
+  createdAt       DateTime        @default(now())
+  updatedAt       DateTime        @updatedAt
+
+  user            User                       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  account         ConnectedInstagramAccount? @relation(fields: [accountId], references: [id], onDelete: SetNull)
+  archiveMetadata UploadedArchiveMetadata?
+  activities      NormalizedActivity[]
+  mediaRecords    MediaRecord[]
+
+  @@index([userId, createdAt])
+  @@index([userId, status])
+}
+
+// 5. Uploaded Archive Metadata (Raw ZIP purged post-extraction)
+model UploadedArchiveMetadata {
+  id                String    @id @default(cuid())
+  importSessionId   String    @unique
+  originalFileName  String
+  fileSizeBytes     BigInt
+  sha256Checksum    String
+  uncompressedBytes BigInt?
+  entryCount        Int?
+  exportedAt        DateTime?
+  purgedAt          DateTime?
+  createdAt         DateTime  @default(now())
+
+  importSession DataImportSession @relation(fields: [importSessionId], references: [id], onDelete: Cascade)
+
+  @@index([sha256Checksum])
+}
+
+// 6. Extracted & Normalized Activities
+model NormalizedActivity {
+  id                   String          @id @default(cuid())
+  userId               String
+  importSessionId      String
+  mediaRecordId        String?
+  source               IngestionSource
+  activityType         ActivityType
+  occurredAt           DateTime
+  reportingYear        Int
+  sourceRefHash        String
+  sourceFileOrEndpoint String
+  metadata             Json?
+  createdAt            DateTime        @default(now())
+
+  user          User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  importSession DataImportSession @relation(fields: [importSessionId], references: [id], onDelete: Cascade)
+  mediaRecord   MediaRecord?      @relation(fields: [mediaRecordId], references: [id], onDelete: SetNull)
+
+  @@unique([userId, sourceRefHash])
+  @@index([userId, reportingYear, activityType])
+  @@index([userId, occurredAt])
+}
+
+// 7. Media Records
+model MediaRecord {
+  id              String          @id @default(cuid())
+  userId          String
+  importSessionId String
+  source          IngestionSource
+  externalMediaId String?
+  archiveAssetRef String?
+  dedupKey        String
+  mediaType       MediaType
+  publishedAt     DateTime
+  reportingYear   Int
+  likeCount       Int?
+  commentCount    Int?
+  viewsCount      Int?
+  reachCount      Int?
+  savedCount      Int?
+  shareCount      Int?
+  permalink       String?
+  lastSyncedAt    DateTime        @default(now())
+  createdAt       DateTime        @default(now())
+  updatedAt       DateTime        @updatedAt
+
+  user          User                 @relation(fields: [userId], references: [id], onDelete: Cascade)
+  importSession DataImportSession    @relation(fields: [importSessionId], references: [id], onDelete: Cascade)
+  activities    NormalizedActivity[]
+
+  @@unique([userId, dedupKey])
+  @@index([userId, reportingYear, mediaType])
+}
+
+// 8. Monthly Activity Summaries
+model MonthlyActivitySummary {
+  id            String          @id @default(cuid())
+  userId        String
+  reportingYear Int
+  month         Int
+  activityType  ActivityType
+  source        IngestionSource
+  eventCount    Int
+  updatedAt     DateTime        @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, reportingYear, month, activityType, source])
+  @@index([userId, reportingYear])
+}
+
+// 9. Analytics Results (Provenance-Aware Metrics)
+model AnalyticsResult {
+  id              String             @id @default(cuid())
+  userId          String
+  wrappedReportId String?
+  reportingYear   Int
+  metricKey       String
+  valueJson       Json?
+  unit            String?
+  availability    MetricAvailability
+  verification    MetricVerification
+  sourceLabel     String
+  coverageNote    String?
+  computedAt      DateTime           @default(now())
+  updatedAt       DateTime           @updatedAt
+
+  user          User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  wrappedReport WrappedReport? @relation(fields: [wrappedReportId], references: [id], onDelete: SetNull)
+
+  @@unique([userId, reportingYear, metricKey])
+  @@index([wrappedReportId])
+}
+
+// 10. Wrapped Reports
+model WrappedReport {
+  id           String              @id @default(cuid())
+  userId       String
+  reportingYear Int
+  title        String
+  status       WrappedReportStatus @default(GENERATING)
+  sourcesUsed  IngestionSource[]
+  cardsPayload Json
+  shareSlug    String?             @unique
+  isPublic     Boolean             @default(false)
+  generatedAt  DateTime            @default(now())
+  updatedAt    DateTime            @updatedAt
+
+  user             User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  analyticsResults AnalyticsResult[]
+
+  @@unique([userId, reportingYear])
+}
